@@ -3,14 +3,12 @@
 #include<string.h>
 #include<limits.h>
 
-
-#define MAX_DATA_LENGTH 100
 #define MAX_HASH_TABLE_SIZE 1000
 
 
 struct Node {
     int key;
-    char data[MAX_DATA_LENGTH];
+    char *data;
     struct Node *prev;
     struct Node *next;
 };
@@ -199,6 +197,10 @@ void moveToHead(struct Cache *cache, struct Node *node) {
 
 
 char *get(struct Cache *cache, int key) {
+    if (cache == NULL) {
+        return NULL;
+    }
+
     struct Node *node = searchHash(cache, key);
 
     if (node == NULL) {
@@ -211,22 +213,35 @@ char *get(struct Cache *cache, int key) {
 }
 
 
-
 int put(struct Cache *cache, int key, char *data) {
-    if (cache == NULL || data == NULL || strlen(data) >= MAX_DATA_LENGTH) {
+
+    if (cache == NULL || data == NULL) {
         return 0;
     }
 
+    int length = strlen(data) + 1;
+
     struct Node *node = searchHash(cache, key);
 
-    // key already exists
     if (node != NULL) {
-        strcpy(node->data, data);
+
+        char *newData = (char *)malloc(length);
+
+        if (newData == NULL) {
+            printf("Memory allocation failed.\n");
+            return 0;
+        }
+
+        strcpy(newData, data);
+
+        free(node->data);
+        node->data = newData;
+
         moveToHead(cache, node);
+
         return 1;
     }
 
-    // key does not exist
     struct Node *newNode = (struct Node *)malloc(sizeof(struct Node));
 
     if (newNode == NULL) {
@@ -234,34 +249,47 @@ int put(struct Cache *cache, int key, char *data) {
         return 0;
     }
 
-    newNode->key = key;
-    strcpy(newNode->data, data);
-    newNode->prev = NULL;
-    newNode->next = NULL;
+  
+    newNode->data = (char *)malloc(length);
 
-    // insert new key into HashMap 
-    if (!insertHash(cache, key, newNode)) {
+    if (newNode->data == NULL) {
+        printf("Memory allocation failed.\n");
         free(newNode);
         return 0;
     }
 
-    // insert new node at Head
+    strcpy(newNode->data, data);
+
+    newNode->key = key;
+    newNode->prev = NULL;
+    newNode->next = NULL;
+
+    if (!insertHash(cache, key, newNode)) {
+        free(newNode->data);
+        free(newNode);
+        return 0;
+    }
+
     insertAtHead(cache, newNode);
+
     cache->size++;
 
-    // evict LRU if cache exceeds capacity
     if (cache->size > cache->capacity) {
+
         struct Node *lruNode = cache->tail;
 
         deleteHash(cache, lruNode->key);
         removeNode(cache, lruNode);
 
+        free(lruNode->data);
         free(lruNode);
+
         cache->size--;
     }
 
     return 1;
 }
+
 
 
 void destroyCache(struct Cache *cache) {
@@ -273,6 +301,7 @@ void destroyCache(struct Cache *cache) {
 
     while (temp != NULL) {
         struct Node *nextNode = temp->next;
+        free(temp->data);
         free(temp);
         temp = nextNode;
     }
@@ -292,74 +321,155 @@ void destroyCache(struct Cache *cache) {
 }
 
 
+
+char *readLine() {
+
+    int capacity = 128;
+    int length = 0;
+
+    char *line = (char *)malloc(capacity);
+
+    if (line == NULL) {
+        return NULL;
+    }
+
+    int ch;
+
+    while ((ch = getchar()) != EOF && ch != '\n') {
+
+        if (length + 1 >= capacity) {
+
+            if (capacity > INT_MAX / 2) {
+                free(line);
+                return NULL;
+            }
+
+            capacity = capacity * 2;
+
+            char *temp = (char *)realloc(line, capacity);
+
+            if (temp == NULL) {
+                free(line);
+                return NULL;
+            }
+
+            line = temp;
+        }
+
+        line[length] = (char)ch;
+        length++;
+    }
+
+    if (ch == EOF && length == 0) {
+        free(line);
+        return NULL;
+    }
+
+    line[length] = '\0';
+
+    return line;
+}
+
+
+
 void processCommands() {
+
     printf("--------------- LRU CACHE IMPLEMENTATION ---------------\n\n");
+
     struct Cache *cache = NULL;
 
-    char input[256];
-    char command[20];
-    char data[MAX_DATA_LENGTH];
+    char *input;
+    char *command;
+    char *arg1;
+    char *arg2;
 
-    int capacity;
-    int key;
+    while ((input = readLine()) != NULL) {
 
-    while (fgets(input, sizeof(input), stdin) != NULL) {
+        command = strtok(input, " \t\r");
 
-        if (sscanf(input, "%19s", command) != 1) {
+        if (command == NULL) {
+            free(input);
             continue;
         }
 
         if (strcmp(command, "createCache") == 0) {
 
-            if (sscanf(input, "%19s %d", command, &capacity) != 2) {
-                continue;
-            }
+            arg1 = strtok(NULL, " \t\r");
 
-            destroyCache(cache);
-            cache = createCache(capacity);
+            if (arg1 != NULL) {
+
+                char *end;
+                long capacity = strtol(arg1, &end, 10);
+
+                if (*end == '\0' && capacity >= INT_MIN &&
+                    capacity <= INT_MAX) {
+
+                    destroyCache(cache);
+                    cache = createCache((int)capacity);
+                }
+            }
         }
 
         else if (strcmp(command, "put") == 0) {
 
-            if (sscanf(input, "%19s %d %99s", command, &key, data) != 3) {
-                continue;
-            }
+            arg1 = strtok(NULL, " \t\r");
+            arg2 = strtok(NULL, " \t\r");
 
-            if (cache == NULL) {
-                continue;
-            }
+            if (cache != NULL && arg1 != NULL && arg2 != NULL) {
 
-            put(cache, key, data);
+                char *end;
+                long key = strtol(arg1, &end, 10);
+
+                if (*end == '\0' && key >= INT_MIN &&
+                    key <= INT_MAX) {
+
+                    put(cache, (int)key, arg2);
+                }
+            }
         }
 
         else if (strcmp(command, "get") == 0) {
 
-            if (sscanf(input, "%19s %d", command, &key) != 2) {
-                continue;
-            }
+            arg1 = strtok(NULL, " \t\r");
 
-            if (cache == NULL) {
-                printf("NULL\n");
-                continue;
-            }
+            if (arg1 != NULL) {
 
-            char *result = get(cache, key);
+                char *end;
+                long key = strtol(arg1, &end, 10);
 
-            if (result == NULL) {
-                printf("NULL\n");
-            }
-            else {
-                printf("%s\n", result);
+                if (*end == '\0' && key >= INT_MIN &&
+                    key <= INT_MAX) {
+
+                    if (cache == NULL) {
+                        printf("NULL\n");
+                    }
+                    else {
+                        char *result = get(cache, (int)key);
+
+                        if (result == NULL) {
+                            printf("NULL\n");
+                        }
+                        else {
+                            printf("%s\n", result);
+                        }
+                    }
+                }
             }
         }
 
         else if (strcmp(command, "exit") == 0) {
+
+            free(input);
             break;
         }
+
+        free(input);
     }
 
     destroyCache(cache);
 }
+
+
 
 
 int main(){
