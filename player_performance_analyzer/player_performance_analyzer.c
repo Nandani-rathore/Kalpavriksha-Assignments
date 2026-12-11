@@ -15,6 +15,7 @@
 #define MAX_NAME_LENGTH 50
 #define MAX_TOTAL_PLAYER 500
 
+
 typedef struct Player {
     int playerId;
     char name[MAX_NAME_LENGTH + 1];
@@ -28,6 +29,7 @@ typedef struct Player {
     float economyRate;
 
     float performanceIndex;
+    struct Player *next;
 } PlayerRecord;
 
 typedef struct Team {
@@ -39,13 +41,21 @@ typedef struct Team {
     float averageBattingStrikeRate;
 } teamRecord;
 
+typedef struct PlayerIndexNode {
+    PlayerRecord *player;
+    struct PlayerIndexNode *next;
+} PlayerIndexNode;
+
 typedef struct {
     int teamIndex;
-    int playerIndex;
+    PlayerIndexNode *current;
 } HeapNode;
 
+PlayerRecord *playerHead = NULL;
+PlayerRecord *playerTail = NULL;
 
-PlayerRecord playerRecords[MAX_TOTAL_PLAYER];
+PlayerIndexNode *topKIndex[MAX_TEAMS][3] = {NULL};
+
 teamRecord teamRecords[MAX_TEAMS];
 
 int currPlayerCount = 0;
@@ -219,19 +229,92 @@ float calculatePerformanceIndex(PlayerRecord p) {
 }
 
 
+int getRoleIndex(const char role[])
+{
+    if (strcmp(role, "Batsman") == 0)
+    {
+        return 0;
+    }
+    else if (strcmp(role, "Bowler") == 0)
+    {
+        return 1;
+    }
+    else if (strcmp(role, "All-rounder") == 0)
+    {
+        return 2;
+    }
+
+    return -1;
+}
+
+
+int insertIntoTopKIndex(PlayerRecord *player, int teamIndex)
+{
+    int roleIndex;
+    PlayerIndexNode *newNode;
+    PlayerIndexNode *temp;
+
+    roleIndex = getRoleIndex(player->role);
+
+    if (roleIndex == -1 || teamIndex < 0 || teamIndex >= MAX_TEAMS)
+    {
+        return 0;
+    }
+
+    newNode = (PlayerIndexNode *)malloc(sizeof(PlayerIndexNode));
+
+    if (newNode == NULL)
+    {
+        return 0;
+    }
+
+    newNode->player = player;
+    newNode->next = NULL;
+
+    
+
+    if (topKIndex[teamIndex][roleIndex] == NULL ||
+        topKIndex[teamIndex][roleIndex]->player->performanceIndex
+        < player->performanceIndex)
+    {
+        newNode->next = topKIndex[teamIndex][roleIndex];
+        topKIndex[teamIndex][roleIndex] = newNode;
+    }
+    else
+    {
+        temp = topKIndex[teamIndex][roleIndex];
+
+        while (temp->next != NULL &&
+               temp->next->player->performanceIndex >=
+               player->performanceIndex)
+        {
+            temp = temp->next;
+        }
+
+        newNode->next = temp->next;
+        temp->next = newNode;
+    }
+
+    return 1;
+}
+
+
 
 // initilize structure data
-int initializeData() {
-    int i, j;
 
+int initializeData()
+{
+    int i, j;
     float strikeRateSum[MAX_TEAMS] = {0};
 
-    if (teamCount < 1 || teamCount > MAX_TEAMS) {
+    if (teamCount < 1 || teamCount > MAX_TEAMS)
+    {
         printf("Invalid number of teams in dataset!\n");
         return 0;
     }
 
-    if (playerCount < 0 || playerCount > MAX_TOTAL_PLAYER) {
+    if (playerCount < 0 || playerCount > MAX_TOTAL_PLAYER)
+    {
         printf("Invalid number of players in dataset!\n");
         return 0;
     }
@@ -239,9 +322,20 @@ int initializeData() {
     currentTeamCount = teamCount;
     currPlayerCount = 0;
 
-    for (i = 0; i < currentTeamCount; i++) {
-        teamRecords[i].teamId = i + 1;
+    playerHead = NULL;
+    playerTail = NULL;
 
+    for (i = 0; i < MAX_TEAMS; i++)
+    {
+        for (j = 0; j < 3; j++)
+        {
+            topKIndex[i][j] = NULL;
+        }
+    }
+
+    for (i = 0; i < currentTeamCount; i++)
+    {
+        teamRecords[i].teamId = i + 1;
         strcpy(teamRecords[i].name, teams[i]);
 
         teamRecords[i].totalPlayers = 0;
@@ -249,67 +343,100 @@ int initializeData() {
         teamRecords[i].averageBattingStrikeRate = 0;
     }
 
-    for (i = 0; i < playerCount; i++) {
-
-        int found = 0;
+    for (i = 0; i < playerCount; i++)
+    {
         int teamIndex = -1;
 
-        for (j = 0; j < currentTeamCount; j++) {
-            if (strcmp(players[i].team, teamRecords[j].name) == 0) {
+        for (j = 0; j < currentTeamCount; j++)
+        {
+            if (strcmp(players[i].team, teamRecords[j].name) == 0)
+            {
                 teamIndex = j;
-                found = 1;
                 break;
             }
         }
 
-        if (!found) {
+        if (teamIndex == -1)
+        {
             printf("Unknown team for player ID %d!\n", players[i].id);
             return 0;
         }
 
-        if (teamRecords[teamIndex].totalPlayers >= MAX_PLAYER_IN_TEAM) {
+        if (teamRecords[teamIndex].totalPlayers >= MAX_PLAYER_IN_TEAM)
+        {
             printf("Maximum team capacity exceeded!\n");
             return 0;
         }
 
-        playerRecords[i].playerId = players[i].id;
+        PlayerRecord *newNode = malloc(sizeof(PlayerRecord));
 
-        strcpy(playerRecords[i].name, players[i].name);
-        strcpy(playerRecords[i].teamName, players[i].team);
-        strcpy(playerRecords[i].role, players[i].role);
+        if (newNode == NULL)
+        {
+            printf("Memory allocation failed!\n");
+            return 0;
+        }
 
-        playerRecords[i].totalRuns = players[i].totalRuns;
-        playerRecords[i].battingAverage = players[i].battingAverage;
-        playerRecords[i].strikeRate = players[i].strikeRate;
-        playerRecords[i].wickets = players[i].wickets;
-        playerRecords[i].economyRate = players[i].economyRate;
+        newNode->playerId = players[i].id;
 
-        playerRecords[i].performanceIndex =
-            calculatePerformanceIndex(playerRecords[i]);
+        strcpy(newNode->name, players[i].name);
+        strcpy(newNode->teamName, players[i].team);
+        strcpy(newNode->role, players[i].role);
+
+        newNode->totalRuns = players[i].totalRuns;
+        newNode->battingAverage = players[i].battingAverage;
+        newNode->strikeRate = players[i].strikeRate;
+        newNode->wickets = players[i].wickets;
+        newNode->economyRate = players[i].economyRate;
+
+        newNode->performanceIndex =
+            calculatePerformanceIndex(*newNode);
+
+        newNode->next = NULL;
+
+        if (insertIntoTopKIndex(newNode, teamIndex) == 0)
+        {
+            printf("Failed to allocate memory for player index!\n");
+            free(newNode);
+            return 0;
+        }
+
+        if (playerHead == NULL)
+        {
+            playerHead = newNode;
+            playerTail = newNode;
+        }
+        else
+        {
+            playerTail->next = newNode;
+            playerTail = newNode;
+        }
 
         teamRecords[teamIndex].totalPlayers++;
 
-        if (strcmp(playerRecords[i].role, "Batsman") == 0 ||
-            strcmp(playerRecords[i].role, "All-rounder") == 0) {
-
-            strikeRateSum[teamIndex] += playerRecords[i].strikeRate;
+        if (strcmp(newNode->role, "Batsman") == 0 ||
+            strcmp(newNode->role, "All-rounder") == 0)
+        {
+            strikeRateSum[teamIndex] += newNode->strikeRate;
             teamRecords[teamIndex].battingPlayerCount++;
         }
 
         currPlayerCount++;
     }
 
-    for (i = 0; i < currentTeamCount; i++) {
-
-        if (teamRecords[i].battingPlayerCount > 0) {
-
+   
+    for (i = 0; i < currentTeamCount; i++)
+    {
+        if (teamRecords[i].battingPlayerCount > 0)
+        {
             teamRecords[i].averageBattingStrikeRate =
-                strikeRateSum[i] / teamRecords[i].battingPlayerCount;
+                strikeRateSum[i] /
+                teamRecords[i].battingPlayerCount;
         }
     }
 
     return 1;
 }
+
 
 
 //  menu
@@ -384,33 +511,40 @@ int getAvailableTeamIndex() {
 }
 
 
-int getUniquePlayerId() {
 
+int getUniquePlayerId()
+{
     int playerId;
-    int i;
     int duplicate;
+    PlayerRecord *temp;
 
-    while (1) {
-
+    while (1)
+    {
         printf("\nEnter Player ID (1-1000): ");
         playerId = readIntegerInput();
 
-        if (playerId < 1 || playerId > 1000) {
+        if (playerId < 1 || playerId > 1000)
+        {
             printf("Invalid Player ID! Enter ID between 1 and 1000.\n");
             continue;
         }
 
         duplicate = 0;
+        temp = playerHead;
 
-        for (i = 0; i < currPlayerCount; i++) {
-
-            if (playerRecords[i].playerId == playerId) {
+        while (temp != NULL)
+        {
+            if (temp->playerId == playerId)
+            {
                 duplicate = 1;
                 break;
             }
+
+            temp = temp->next;
         }
 
-        if (duplicate) {
+        if (duplicate)
+        {
             printf("Player ID already exists! Enter another ID.\n");
             continue;
         }
@@ -418,6 +552,7 @@ int getUniquePlayerId() {
         return playerId;
     }
 }
+
 
 
 void getPlayerName(char name[]) {
@@ -483,8 +618,6 @@ void getPlayerRole(char role[]) {
 }
 
 
-
-
 void getBattingDetails(PlayerRecord *player) {
 
     while (1) {
@@ -528,14 +661,15 @@ void getBowlingDetails(PlayerRecord *player) {
 }
 
 
-
 // add player
-void addPlayerToTeam() {
-
+void addPlayerToTeam()
+{
     PlayerRecord newPlayer;
+    PlayerRecord *newNode;
     int teamIndex;
 
-    if (currPlayerCount >= MAX_TOTAL_PLAYER) {
+    if (currPlayerCount >= MAX_TOTAL_PLAYER)
+    {
         printf("\nPlayer storage is full!\n");
         return;
     }
@@ -555,15 +689,42 @@ void addPlayerToTeam() {
     newPlayer.performanceIndex =
         calculatePerformanceIndex(newPlayer);
 
-    playerRecords[currPlayerCount] = newPlayer;
+    newNode = (PlayerRecord *)malloc(sizeof(PlayerRecord));
+
+    if (newNode == NULL)
+    {
+        printf("\nMemory allocation failed! Player not added.\n");
+        return;
+    }
+
+    *newNode = newPlayer;
+    newNode->next = NULL;
+
+    if (insertIntoTopKIndex(newNode, teamIndex) == 0)
+    {
+        printf("\nIndex memory allocation failed! Player not added.\n");
+        free(newNode);
+        return;
+    }
+
+    if (playerHead == NULL)
+    {
+        playerHead = newNode;
+        playerTail = newNode;
+    }
+    else
+    {
+        playerTail->next = newNode;
+        playerTail = newNode;
+    }
 
     currPlayerCount++;
 
     teamRecords[teamIndex].totalPlayers++;
 
     if (strcmp(newPlayer.role, "Batsman") == 0 ||
-        strcmp(newPlayer.role, "All-rounder") == 0) {
-
+        strcmp(newPlayer.role, "All-rounder") == 0)
+    {
         int oldCount = teamRecords[teamIndex].battingPlayerCount;
 
         float oldSum =
@@ -584,22 +745,23 @@ void addPlayerToTeam() {
 }
 
 
-
-// display teams player
-void displayTeamPlayers() {
-
+void displayTeamPlayers()
+{
     int teamId;
     int teamIndex;
-    int i;
+    int displayedCount = 0;
 
-    while (1) {
+    PlayerRecord *temp;
 
+    while (1)
+    {
         printf("\nEnter Team ID: ");
         teamId = readIntegerInput();
 
         teamIndex = findTeamById(teamId);
 
-        if (teamIndex == -1) {
+        if (teamIndex == -1)
+        {
             printf("Invalid Team ID! Try again.\n");
             continue;
         }
@@ -607,27 +769,33 @@ void displayTeamPlayers() {
         break;
     }
 
-    printf("\nPlayers of Team %s:\n", teamRecords[teamIndex].name);
+    printf("\nPlayers of Team %s:\n",
+           teamRecords[teamIndex].name);
 
     displayPlayerHeader(0);
 
-    for (i = 0; i < currPlayerCount; i++) {
+    temp = playerHead;
 
-        if (strcmp(playerRecords[i].teamName,
-                   teamRecords[teamIndex].name) == 0) {
-
-            displayPlayerRow(playerRecords[i], 0);
+    while (temp != NULL)
+    {
+        if (strcmp(temp->teamName,
+                   teamRecords[teamIndex].name) == 0)
+        {
+            displayPlayerRow(*temp, 0);
+            displayedCount++;
         }
+
+        temp = temp->next;
     }
 
     printf("=======================================================================================\n");
 
-    printf("Total Players: %d\n",
-           teamRecords[teamIndex].totalPlayers);
+    printf("Total Players: %d\n", displayedCount);
 
     printf("Average Batting Strike Rate: %.2f\n",
            teamRecords[teamIndex].averageBattingStrikeRate);
 }
+
 
 
 // sort teams
@@ -676,47 +844,29 @@ void displaySortedTeams() {
 }
 
 
-
-// performance comparision
-int comparePerformance(const void *a, const void *b) {
-
-    const PlayerRecord *p1 = (const PlayerRecord *)a;
-    const PlayerRecord *p2 = (const PlayerRecord *)b;
-
-    if (p1->performanceIndex < p2->performanceIndex) {
-        return 1;
-    }
-
-    if (p1->performanceIndex > p2->performanceIndex) {
-        return -1;
-    }
-
-    return 0;
-}
-
-
-
 // display the top K players
-void displayTopKPlayers() {
 
+void displayTopKPlayers()
+{
     int teamId;
     int teamIndex;
     int k;
+    int roleIndex;
     int count = 0;
-    int i;
 
     char role[20];
 
-    PlayerRecord selectedPlayers[MAX_PLAYER_IN_TEAM];
+    PlayerIndexNode *temp;
 
-    while (1) {
-
+    while (1)
+    {
         printf("\nEnter Team ID: ");
         teamId = readIntegerInput();
 
         teamIndex = findTeamById(teamId);
 
-        if (teamIndex == -1) {
+        if (teamIndex == -1)
+        {
             printf("Invalid Team ID! Try again.\n");
             continue;
         }
@@ -726,40 +876,33 @@ void displayTopKPlayers() {
 
     getPlayerRole(role);
 
-    while (1) {
+    roleIndex = getRoleIndex(role);
 
+    if (roleIndex == -1)
+    {
+        printf("Invalid role!\n");
+        return;
+    }
+
+    while (1)
+    {
         printf("Enter K (Top K Players): ");
         k = readIntegerInput();
 
-        if (k <= 0) {
+        if (k <= 0)
+        {
             printf("K must be greater than 0.\n");
             continue;
         }
 
         break;
     }
+    temp = topKIndex[teamIndex][roleIndex];
 
-    for (i = 0; i < currPlayerCount; i++) {
-
-        if (strcmp(playerRecords[i].teamName,
-                   teamRecords[teamIndex].name) == 0 &&
-            strcmp(playerRecords[i].role, role) == 0) {
-
-            selectedPlayers[count] = playerRecords[i];
-            count++;
-        }
-    }
-
-    if (count == 0) {
-        printf("No players found for this role!\n");
+    if (temp == NULL)
+    {
+        printf("\nNo players found for this role!\n");
         return;
-    }
-
-    qsort(selectedPlayers, count, sizeof(PlayerRecord),
-          comparePerformance);
-
-    if (k > count) {
-        k = count;
     }
 
     printf("\nTop %d %s of Team %s:\n",
@@ -767,27 +910,32 @@ void displayTopKPlayers() {
 
     displayPlayerHeader(0);
 
-    for (i = 0; i < k; i++) {
-        displayPlayerRow(selectedPlayers[i], 0);
+    while (temp != NULL && count < k)
+    {
+        displayPlayerRow(*(temp->player), 0);
+
+        temp = temp->next;
+        count++;
     }
 
     printf("=======================================================================================\n");
 }
 
 
-// heap concept - doubt
 
-void heapPush(HeapNode heap[], int *size, HeapNode node,
-              PlayerRecord data[MAX_TEAMS][MAX_PLAYER_IN_TEAM]) {
+// heap concept
 
+void heapPush(HeapNode heap[], int *size, HeapNode node)
+{
     int i = (*size)++;
 
-    while (i > 0) {
-
+    while (i > 0)
+    {
         int parent = (i - 1) / 2;
 
-        if (data[heap[parent].teamIndex][heap[parent].playerIndex].performanceIndex >=
-            data[node.teamIndex][node.playerIndex].performanceIndex) {
+        if (heap[parent].current->player->performanceIndex >=
+            node.current->player->performanceIndex)
+        {
             break;
         }
 
@@ -799,27 +947,27 @@ void heapPush(HeapNode heap[], int *size, HeapNode node,
 }
 
 
-HeapNode heapPop(HeapNode heap[], int *size,
-                 PlayerRecord data[MAX_TEAMS][MAX_PLAYER_IN_TEAM]) {
-
+HeapNode heapPop(HeapNode heap[], int *size)
+{
     HeapNode result = heap[0];
     HeapNode last = heap[--(*size)];
 
     int i = 0;
 
-    while (2 * i + 1 < *size) {
-
+    while (2 * i + 1 < *size)
+    {
         int child = 2 * i + 1;
 
         if (child + 1 < *size &&
-            data[heap[child + 1].teamIndex][heap[child + 1].playerIndex].performanceIndex >
-            data[heap[child].teamIndex][heap[child].playerIndex].performanceIndex) {
-
+            heap[child + 1].current->player->performanceIndex >
+            heap[child].current->player->performanceIndex)
+        {
             child++;
         }
 
-        if (data[last.teamIndex][last.playerIndex].performanceIndex >=
-            data[heap[child].teamIndex][heap[child].playerIndex].performanceIndex) {
+        if (last.current->player->performanceIndex >=
+            heap[child].current->player->performanceIndex)
+        {
             break;
         }
 
@@ -827,65 +975,52 @@ HeapNode heapPop(HeapNode heap[], int *size,
         i = child;
     }
 
-    heap[i] = last;
+    if (*size > 0)
+    {
+        heap[i] = last;
+    }
 
     return result;
 }
 
 
-
 // display all the players
-void displayAllPlayersByRole() {
 
-    PlayerRecord data[MAX_TEAMS][MAX_PLAYER_IN_TEAM];
-
-    int counts[MAX_TEAMS] = {0};
-    int positions[MAX_TEAMS] = {0};
-
+void displayAllPlayersByRole()
+{
     HeapNode heap[MAX_TEAMS];
 
     int heapSize = 0;
+    int roleIndex;
+    int i;
 
     char role[20];
 
-    int i, j;
-
     getPlayerRole(role);
 
-    /* Collect players team-wise */
+    roleIndex = getRoleIndex(role);
 
-    for (i = 0; i < currPlayerCount; i++) {
-
-        for (j = 0; j < currentTeamCount; j++) {
-
-            if (strcmp(playerRecords[i].teamName, teamRecords[j].name) == 0 &&
-                strcmp(playerRecords[i].role, role) == 0) {
-
-                data[j][counts[j]++] = playerRecords[i];
-                break;
-            }
-        }
+    if (roleIndex == -1)
+    {
+        printf("\nInvalid role!\n");
+        return;
     }
 
-    
-
-    for (i = 0; i < currentTeamCount; i++) {
-
-        qsort(data[i], counts[i], sizeof(PlayerRecord),
-              comparePerformance);
-
-        if (counts[i] > 0) {
-
+    for (i = 0; i < currentTeamCount; i++)
+    {
+        if (topKIndex[i][roleIndex] != NULL)
+        {
             HeapNode node;
 
             node.teamIndex = i;
-            node.playerIndex = 0;
+            node.current = topKIndex[i][roleIndex];
 
-            heapPush(heap, &heapSize, node, data);
+            heapPush(heap, &heapSize, node);
         }
     }
 
-    if (heapSize == 0) {
+    if (heapSize == 0)
+    {
         printf("\nNo players found for this role!\n");
         return;
     }
@@ -894,27 +1029,18 @@ void displayAllPlayersByRole() {
 
     displayPlayerHeader(1);
 
-    /* Merge sorted teams using Max Heap */
+    while (heapSize > 0)
+    {
+        HeapNode current = heapPop(heap, &heapSize);
 
-    while (heapSize > 0) {
+        displayPlayerRow(*(current.current->player), 1);
 
-        HeapNode current = heapPop(heap, &heapSize, data);
+        /* Move to the next player of the same team */
+        current.current = current.current->next;
 
-        PlayerRecord p =
-            data[current.teamIndex][current.playerIndex];
-
-        displayPlayerRow(p, 1);
-
-        positions[current.teamIndex]++;
-
-        if (positions[current.teamIndex] < counts[current.teamIndex]) {
-
-            HeapNode next;
-
-            next.teamIndex = current.teamIndex;
-            next.playerIndex = positions[current.teamIndex];
-
-            heapPush(heap, &heapSize, next, data);
+        if (current.current != NULL)
+        {
+            heapPush(heap, &heapSize, current);
         }
     }
 
@@ -922,17 +1048,62 @@ void displayAllPlayersByRole() {
 }
 
 
+void freeMemory()
+{
+    int i, j;
+
+    PlayerIndexNode *indexTemp;
+    PlayerIndexNode *indexNext;
+
+    PlayerRecord *playerTemp;
+    PlayerRecord *playerNext;
+
+    for (i = 0; i < MAX_TEAMS; i++)
+    {
+        for (j = 0; j < 3; j++)
+        {
+            indexTemp = topKIndex[i][j];
+
+            while (indexTemp != NULL)
+            {
+                indexNext = indexTemp->next;
+
+                free(indexTemp);
+
+                indexTemp = indexNext;
+            }
+
+            topKIndex[i][j] = NULL;
+        }
+    }
+
+    playerTemp = playerHead;
+
+    while (playerTemp != NULL)
+    {
+        playerNext = playerTemp->next;
+
+        free(playerTemp);
+
+        playerTemp = playerNext;
+    }
+
+    playerHead = NULL;
+    playerTail = NULL;
+}
+
 
 int main() {
 
     int choice;
 
     printf("========================================\n");
-    printf("     ICC ODI PLAYER PERFORMANCE ANALYZER\n");
+    printf("  ICC ODI PLAYER PERFORMANCE ANALYZER\n");
     printf("========================================\n");
 
     if (!initializeData()) {
         printf("Data initialization failed. Program terminated.\n");
+        freeMemory();
         return 1;
     }
 
@@ -972,6 +1143,7 @@ int main() {
 
             case 6:
                 printf("\nExiting Program. Thank You!\n");
+                freeMemory();
                 return 0;
 
             default:
